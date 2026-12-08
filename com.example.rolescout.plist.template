@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.rolescout</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/path/to/role-scout/.venv/bin/python</string>
+        <string>-m</string>
+        <string>role_scout</string>
+        <string>run</string>
+        <string>--no-notify</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/path/to/role-scout</string>
+
+    <!-- Runs daily at 07:30 local time (and catches up automatically after wake from sleep) -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>7</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/path/to/role-scout/data/launchd.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/path/to/role-scout/data/launchd.err.log</string>
+</dict>
+</plist>

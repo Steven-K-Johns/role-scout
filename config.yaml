@@ -1,0 +1,199 @@
+# Role Scout Configuration
+
+paths:
+  resume: ./examples/resumes/candidate_resume.md
+  resumes_dir: ./examples/resumes
+  applications: ./examples/APPLICATIONS.md
+  profile: ./examples/profile.md
+  digest_dir: ./data/digests
+  interesting_dir: ./data/saved_postings
+  db: ./data/jobs.db
+
+llm:
+  # Supported providers: "gemini" | "claude" | "ollama"
+  provider: gemini
+  # Stage 2 scoring mode: "single_shot" | "agent" (agent uses Gemini tool-calling)
+  mode: agent
+  agent_max_steps: 8
+  model: gemini-2.5-flash
+  fallback_models:
+    - gemini-3.5-flash-lite
+    - gemma-4-31b-it
+    - gemma-4-26b-a4b-it
+  min_request_interval_sec: 6.0
+  max_retries_per_step: 2
+  # Claude settings (used when provider == "claude" or --provider claude)
+  claude_model: claude-haiku-4-5
+  claude_fallback_model: claude-sonnet-4-5
+  # Ollama settings (used when provider == "ollama" or --provider ollama)
+  ollama_model: gemma3:12b
+  # Safety cap on LLM calls per run (useful on the first seed run)
+  max_jobs_per_run: 35
+
+scoring:
+  strong_threshold: 80
+  worth_a_look_threshold: 65
+  notify_min_score: 75
+
+filters:
+  # Stage 1 title filter: at least one include pattern must match (case-insensitive)
+  title_include:
+    - "backend engineer"
+    - "back-end engineer"
+    - "data platform"
+    - "data engineer"
+    - "analytics engineer"
+    - "platform engineer"
+    - "infrastructure engineer"
+    - "distributed systems"
+    - "software engineer"
+    - "staff engineer"
+    - "python"
+    - "api engineer"
+    - "systems engineer"
+
+  # Stage 1 title exclude: drop if any pattern matches (case-insensitive)
+  title_exclude:
+    - "\\bintern\\b"
+    - "\\bnew grad\\b"
+    - "\\bjunior\\b"
+    - "\\bentry[- ]level\\b"
+    - "\\baccount executive\\b"
+    - "\\bsales development\\b"
+    - "\\bbdr\\b"
+    - "\\bsdr\\b"
+    - "\\brecruiter\\b"
+    - "\\bmarketing\\b"
+    - "\\blegal\\b"
+    - "\\bfinance\\b"
+    - "\\baccounting\\b"
+    - "\\bpayroll\\b"
+    - "\\bpeople\\b"
+    - "\\bhr\\b"
+    - "\\bchief\\b"
+    - "\\bvp\\b"
+    - "\\bvice president\\b"
+    - "\\bdirector\\b"
+    - "\\bfrontend\\b"
+    - "\\bfront-end\\b"
+    - "\\bios\\b"
+    - "\\bandroid\\b"
+    - "\\bmobile\\b"
+    - "\\bembedded\\b"
+    - "\\bfirmware\\b"
+    - "\\bhardware\\b"
+    - "\\bproduct manager\\b"
+    - "\\bprogram manager\\b"
+    - "\\bproject manager\\b"
+
+  # Location filter: if a job has a non-empty location string, keep it if any
+  # include pattern matches AND no exclude pattern matches.
+  location_include:
+    - "remote"
+    - "united states"
+    - "\\busa\\b"
+    - "\\bu\\.s\\."
+    - "\\bus\\b"
+    - "anywhere"
+    - "north america"
+
+  location_exclude:
+    - "emea"
+    - "apac"
+    - "latam"
+    - "europe"
+    - "\\buk\\b"
+    - "united kingdom"
+    - "london"
+    - "ireland"
+    - "dublin"
+    - "germany"
+    - "berlin"
+    - "munich"
+    - "france"
+    - "paris"
+    - "netherlands"
+    - "amsterdam"
+    - "israel"
+    - "tel aviv"
+    - "india"
+    - "bengaluru"
+    - "bangalore"
+    - "singapore"
+    - "australia"
+    - "sydney"
+    - "melbourne"
+    - "japan"
+    - "tokyo"
+    - "canada"
+    - "toronto"
+    - "vancouver"
+    - "brazil"
+    - "mexico"
+    - "poland"
+    - "spain"
+    - "italy"
+    - "sweden"
+    - "switzerland"
+    - "korea"
+    - "taiwan"
+
+# Sample target companies using public ATS JSON APIs (greenhouse, lever, ashby).
+# Add or remove companies anytime; use `python -m role_scout discover-ats <slug>`
+# to verify board slugs before adding them.
+companies:
+  - name: Stripe
+    ats: greenhouse
+    slug: stripe
+  - name: Datadog
+    ats: greenhouse
+    slug: datadog
+  - name: Cloudflare
+    ats: greenhouse
+    slug: cloudflare
+  - name: Vercel
+    ats: greenhouse
+    slug: vercel
+  - name: Grafana Labs
+    ats: greenhouse
+    slug: grafanalabs
+  - name: Honeycomb
+    ats: greenhouse
+    slug: honeycomb
+  - name: Databricks
+    ats: greenhouse
+    slug: databricks
+  - name: LaunchDarkly
+    ats: greenhouse
+    slug: launchdarkly
+  - name: Anthropic
+    ats: greenhouse
+    slug: anthropic
+  - name: OpenAI
+    ats: ashby
+    slug: openai
+  - name: Supabase
+    ats: ashby
+    slug: supabase
+  - name: Linear
+    ats: ashby
+    slug: linear
+  - name: Render
+    ats: ashby
+    slug: render
+  - name: Modal
+    ats: ashby
+    slug: modal
+  - name: Palantir
+    ats: lever
+    slug: palantir
+
+# Broad public remote-job aggregators (discover companies outside the list above).
+# Stage 1 title/location filters and Stage 2 agent scoring apply automatically.
+aggregators:
+  - type: remotive
+    enabled: true
+    limit: 100
+  - type: himalayas
+    enabled: true
+    limit: 100

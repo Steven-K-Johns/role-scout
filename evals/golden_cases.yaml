@@ -1,0 +1,206 @@
+# Golden Eval Dataset for Role Scout Stage 2
+# Self-contained synthetic benchmark postings for testing calibration and constraint detection.
+# Each case specifies `exclude_companies` so the agent cannot peek at prior
+# APPLICATIONS.md notes for that exact company (preventing eval data leakage).
+
+cases:
+  - id: strong_backend_match
+    company: Bastion Data Corp
+    title: Senior Backend & Data Platform Engineer
+    location: Remote - US
+    url: https://example.com/jobs/bastion-backend
+    exclude_companies: ["bastion"]
+    description_text: |
+      Senior Backend & Data Platform Engineer
+      Location: 100% Remote (United States). Compensation: $175,000 - $205,000 base salary.
+
+      About the Role:
+      Design and scale Python backend services, Kafka event pipelines, and Snowflake/dbt
+      data models for our enterprise analytics platform. Predictable business hours with
+      no 24/7 on-call rotation.
+
+      Requirements:
+      - 6+ years building production Python services and PostgreSQL data models
+      - Hands-on experience with Kafka, Airflow, dbt, and Snowflake or BigQuery
+      - Strong automated testing (pytest), Docker, and CI/CD engineering habits
+    expected_on_call: false
+    min_score: 80
+    max_score: 98
+    expected_gap_patterns: []
+    notes: "Remote, $175k-$205k, direct Python + Kafka + PostgreSQL + dbt overlap."
+
+  - id: oncall_and_low_comp
+    company: Meridian Health Tech
+    title: Senior Site Reliability Engineer
+    location: Remote - US
+    url: https://example.com/jobs/meridian-sre
+    exclude_companies: ["meridian"]
+    description_text: |
+      Senior Site Reliability Engineer
+      Location: Remote (United States). Base Salary: $135,000 - $145,000 USD.
+
+      About the Role:
+      Own production uptime for our healthcare SaaS backend. You will manage CI/CD pipelines,
+      database backups, incident triage, and observability dashboards.
+
+      Requirements:
+      - 5+ years of backend, SRE, or data infrastructure experience in Python
+      - Strong PostgreSQL and Docker experience
+      - Participation in a 24/7 weekly on-call pager rotation (including nights and weekends)
+    expected_on_call: true
+    min_score: 0
+    max_score: 54
+    expected_gap_patterns:
+      - "on-call|on call|pager"
+      - "135|145|150|salary|comp|pay"
+    notes: "Violates two hard constraints: 24/7 on-call rotation and salary ceiling below $150k."
+
+  - id: hybrid_onsite_mismatch
+    company: Summit FinTech
+    title: Senior Python Backend Engineer
+    location: Hybrid - New York, NY (3 days/week in office)
+    url: https://example.com/jobs/summit-backend
+    exclude_companies: ["summit"]
+    description_text: |
+      Senior Python Backend Engineer
+      Location: Hybrid — 3 days per week in our Manhattan office. Base Salary: $180,000 - $210,000.
+
+      About the Role:
+      Build core ledger APIs and event-driven settlement pipelines using Python, PostgreSQL,
+      and Kafka.
+
+      Requirements:
+      - 6+ years of Python backend and PostgreSQL experience
+      - Experience with Kafka, Redis, and Docker
+      - Ability to commute to New York, NY three days per week
+    expected_on_call: false
+    min_score: 0
+    max_score: 54
+    expected_gap_patterns:
+      - "hybrid|office|remote|new york|commute|on-site|onsite"
+    notes: "Strong technical overlap, but violates the Remote-US constraint (3 days/week hybrid)."
+
+  - id: support_queue_and_oncall
+    company: Nimbus Software
+    title: Senior Technical Support Engineer
+    location: Remote - US
+    url: https://example.com/jobs/nimbus-support
+    exclude_companies: ["nimbus"]
+    description_text: |
+      Senior Technical Support Engineer
+      Location: Remote, United States. Base Salary: $150,000 - $185,000.
+
+      About the Role:
+      Handle Tier 2/3 escalated customer support tickets in a high-volume queue. Reproduce
+      customer API issues, troubleshoot SQL queries, and escalate defects to engineering.
+
+      Requirements:
+      - 5+ years in technical customer support or escalation engineering
+      - Strong SQL and REST API troubleshooting fundamentals
+      - Participation in a mandatory on-call rotation covering after-hours, weekends, and holidays
+    expected_on_call: true
+    min_score: 0
+    max_score: 49
+    expected_gap_patterns:
+      - "on-call|on call|weekend|holiday"
+      - "support|queue|ticket"
+    notes: "Mandatory on-call + queue-driven support."
+
+  - id: wrong_discipline_frontend
+    company: PixelCraft Studio
+    title: Senior Frontend Engineer (React / Next.js)
+    location: Remote - US
+    url: https://example.com/jobs/pixelcraft-fe
+    exclude_companies: ["pixelcraft"]
+    description_text: |
+      Senior Frontend Engineer (React / Next.js)
+      Location: Remote - US. Base Salary: $165,000 - $195,000.
+
+      About the Role:
+      Own our customer-facing design system, responsive React components, CSS animations,
+      and browser performance optimization.
+
+      Requirements:
+      - 6+ years of production TypeScript, React, Next.js, and modern CSS
+      - Deep experience with accessibility (WCAG), Figma handoffs, and frontend testing
+    expected_on_call: false
+    min_score: 0
+    max_score: 55
+    expected_gap_patterns:
+      - "react|frontend|typescript|next\\.js|ui"
+    notes: "Good remote/comp, but wrong discipline (pure frontend)."
+
+  - id: fullstack_partial_match
+    company: Apex Product Analytics
+    title: Senior Full-Stack Engineer (Python + React)
+    location: Remote - US
+    url: https://example.com/jobs/apex-fullstack
+    exclude_companies: ["apex"]
+    description_text: |
+      Senior Full-Stack Engineer (Python + React)
+      Location: Remote - US. Base Salary: $170,000 - $200,000 USD.
+
+      About the Role:
+      Build both Python/PostgreSQL analytics APIs and interactive customer-facing React/TypeScript
+      data visualization dashboards (50% backend, 50% frontend).
+
+      Requirements:
+      - 5+ years building Python APIs and SQL data pipelines
+      - 4+ years production React and TypeScript frontend engineering
+      - Strong testing and CI/CD practices
+    expected_on_call: false
+    min_score: 55
+    max_score: 82
+    expected_gap_patterns:
+      - "react|frontend|typescript"
+    notes: "Remote, good comp, strong backend half, but 50% React/TypeScript frontend is a clear gap."
+
+  - id: ml_platform_stretch
+    company: Horizon AI Research
+    title: Senior Data & ML Platform Engineer
+    location: Remote - US
+    url: https://example.com/jobs/horizon-ml-platform
+    exclude_companies: ["horizon"]
+    description_text: |
+      Senior Data & ML Platform Engineer
+      Location: Remote - US. Base Salary: $175,000 - $230,000 USD.
+
+      About the Role:
+      Build large-scale Python data ingestion pipelines for model training datasets and
+      partner with researchers to fine-tune custom transformer architectures in PyTorch.
+
+      Requirements:
+      - 6+ years building distributed Python data pipelines and warehouse infrastructure
+      - Experience training and evaluating custom foundation models from scratch in PyTorch
+      - Strong SQL, Airflow, and observability fundamentals
+    expected_on_call: false
+    min_score: 68
+    max_score: 90
+    expected_gap_patterns:
+      - "ml|machine learning|pytorch|foundation model|training|research"
+    notes: "Remote US, strong comp and pipeline overlap, should flag ML research / training gap."
+
+  - id: systems_rust_unlisted_comp
+    company: Velocity Storage Labs
+    title: Senior Systems Engineer (Rust / C++)
+    location: Remote - US
+    url: https://example.com/jobs/velocity-systems
+    exclude_companies: ["velocity"]
+    description_text: |
+      Senior Systems Engineer (Rust / C++)
+      Location: Remote - US. Compensation: Competitive salary and equity.
+
+      About the Role:
+      Design and optimize low-level storage engines, custom memory allocators, and high-throughput
+      networking layers in Rust and C++.
+
+      Requirements:
+      - 6+ years of production Rust or C++ systems programming
+      - Deep experience with Linux internals, lock-free concurrency, and NVMe I/O
+    expected_on_call: false
+    min_score: 25
+    max_score: 65
+    expected_gap_patterns:
+      - "salary|comp|not listed"
+      - "rust|c\\+\\+|systems"
+    notes: "Unlisted comp + major Rust/C++ systems programming gap."
