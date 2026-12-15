@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Self
 
+from role_scout.clustering import make_cluster_key, normalize_role_title
 from role_scout.models import JobPosting, ScoreResult
 
 SCHEMA_SQL = """
@@ -22,12 +23,13 @@ CREATE TABLE IF NOT EXISTS jobs (
     posted_at TEXT,
     first_seen_at TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
-    status TEXT NOT NULL,            -- 'filtered_out' | 'scored' | 'error'
+    status TEXT NOT NULL,            -- 'filtered_out' | 'scored' | 'grouped' | 'error'
     filter_reason TEXT,
     score INTEGER,
     tier TEXT,
     score_json TEXT,
     digest_date TEXT,
+    cluster_key TEXT,
     PRIMARY KEY (ats, company, external_id)
 );
 
@@ -59,7 +61,19 @@ class JobDB:
         self.conn = sqlite3.connect(str(self.db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(SCHEMA_SQL)
+        self._ensure_migrations()
         self.conn.commit()
+
+    def _ensure_migrations(self) -> None:
+        cols = {
+            row["name"]
+            for row in self.conn.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        if "cluster_key" not in cols:
+            self.conn.execute("ALTER TABLE jobs ADD COLUMN cluster_key TEXT")
+        self.conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_cluster_key ON jobs (cluster_key)"
+        )
 
     def close(self) -> None:
         self.conn.close()
@@ -109,21 +123,33 @@ class JobDB:
         )
         self.conn.commit()
 
-    def record_scored(self, job: JobPosting, result: ScoreResult, digest_date: str) -> None:
+    def record_scored(
+        self,
+        job: JobPosting,
+        result: ScoreResult,
+        digest_date: str,
+        *,
+        cluster_key: str | None = None,
+    ) -> None:
         now = _utc_now()
+        resolved_cluster_key = cluster_key or make_cluster_key(
+            job.company, normalize_role_title(job.title)[0]
+        )
         self.conn.execute(
             """
             INSERT INTO jobs (
                 ats, company, external_id, title, location, url, department, posted_at,
-                first_seen_at, last_seen_at, status, score, tier, score_json, digest_date
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scored', ?, ?, ?, ?)
+                first_seen_at, last_seen_at, status, score, tier, score_json, digest_date,
+                cluster_key
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scored', ?, ?, ?, ?, ?)
             ON CONFLICT(ats, company, external_id) DO UPDATE SET
                 last_seen_at = excluded.last_seen_at,
                 status = 'scored',
                 score = excluded.score,
                 tier = excluded.tier,
                 score_json = excluded.score_json,
-                digest_date = excluded.digest_date
+                digest_date = excluded.digest_date,
+                cluster_key = COALESCE(excluded.cluster_key, jobs.cluster_key)
             """,
             (
                 job.ats,
@@ -140,9 +166,115 @@ class JobDB:
                 result.tier,
                 result.model_dump_json(),
                 digest_date,
+                resolved_cluster_key,
             ),
         )
         self.conn.commit()
+
+    def record_grouped(
+        self,
+        job: JobPosting,
+        *,
+        cluster_key: str,
+        result: ScoreResult,
+        digest_date: str,
+    ) -> None:
+        """Record a sibling posting grouped under an evaluated role cluster."""
+        now = _utc_now()
+        self.conn.execute(
+            """
+            INSERT INTO jobs (
+                ats, company, external_id, title, location, url, department, posted_at,
+                first_seen_at, last_seen_at, status, score, tier, digest_date, cluster_key
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'grouped', ?, ?, ?, ?)
+            ON CONFLICT(ats, company, external_id) DO UPDATE SET
+                last_seen_at = excluded.last_seen_at,
+                status = 'grouped',
+                score = excluded.score,
+                tier = excluded.tier,
+                digest_date = excluded.digest_date,
+                cluster_key = excluded.cluster_key
+            """,
+            (
+                job.ats,
+                job.company,
+                job.external_id,
+                job.title,
+                job.location,
+                job.url,
+                job.department,
+                job.posted_at,
+                now,
+                now,
+                result.score,
+                result.tier,
+                digest_date,
+                cluster_key,
+            ),
+        )
+        self.conn.commit()
+
+    def backfill_cluster_keys(self) -> int:
+        """Populate missing cluster_key values for existing scored rows."""
+        rows = self.conn.execute(
+            """
+            SELECT ats, company, external_id, title
+            FROM jobs
+            WHERE status = 'scored' AND cluster_key IS NULL
+            """
+        ).fetchall()
+        if not rows:
+            return 0
+        updates = [
+            (
+                make_cluster_key(row["company"], normalize_role_title(row["title"])[0]),
+                row["ats"],
+                row["company"],
+                row["external_id"],
+            )
+            for row in rows
+        ]
+        self.conn.executemany(
+            "UPDATE jobs SET cluster_key = ? WHERE ats = ? AND company = ? AND external_id = ?",
+            updates,
+        )
+        self.conn.commit()
+        return len(updates)
+
+    def find_recent_scored_cluster(
+        self,
+        cluster_key: str,
+        *,
+        within_days: int = 30,
+    ) -> dict | None:
+        """Return the most recent scored cluster row within ``within_days``, or None."""
+        cutoff = (datetime.now(UTC) - timedelta(days=within_days)).isoformat()
+        row = self.conn.execute(
+            """
+            SELECT title, url, score, tier, digest_date, score_json
+            FROM jobs
+            WHERE status = 'scored'
+              AND cluster_key = ?
+              AND first_seen_at >= ?
+            ORDER BY last_seen_at DESC, first_seen_at DESC
+            LIMIT 1
+            """,
+            (cluster_key, cutoff),
+        ).fetchone()
+        if row is None or not row["score_json"]:
+            return None
+        try:
+            parsed = ScoreResult.model_validate_json(row["score_json"])
+        except Exception:  # noqa: BLE001
+            return None
+        return {
+            "title": row["title"],
+            "url": row["url"],
+            "score": row["score"],
+            "tier": row["tier"],
+            "digest_date": row["digest_date"],
+            "result": parsed,
+        }
 
     def record_run(
         self,
