@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -95,7 +95,7 @@ def parse_himalayas_payload(data: dict) -> list[JobPosting]:
         pub = item.get("pubDate")
         if isinstance(pub, (int, float)):
             try:
-                posted_at = datetime.fromtimestamp(pub, tz=timezone.utc).isoformat()
+                posted_at = datetime.fromtimestamp(pub, tz=UTC).isoformat()
             except (OverflowError, OSError, ValueError):
                 posted_at = None
 

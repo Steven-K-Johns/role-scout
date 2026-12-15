@@ -1,8 +1,8 @@
 """Unit tests for SQLite persistence and deduplication."""
 
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
 import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from role_scout.db import JobDB
 from role_scout.models import JobPosting, ScoreResult
@@ -97,7 +97,7 @@ def test_db_cluster_migration_grouped_and_recent_lookup(tmp_path: Path) -> None:
         );
         """
     )
-    old_ts = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+    old_ts = (datetime.now(UTC) - timedelta(days=45)).isoformat()
     legacy_score = _score(79).model_dump_json()
     conn.execute(
         """

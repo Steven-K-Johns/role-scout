@@ -55,10 +55,12 @@ def test_normalize_role_title_strips_verticals_and_preserves_tracks() -> None:
 def test_cluster_postings_groups_vertical_and_regional_clones() -> None:
     shared_dsa_jd = " ".join(
         [
-            "Northwind Delivery Solutions Architects partner post-sale with enterprise customers "
-            "to architect data lakehouse pipelines, govern security posture, build Python and SQL "
-            "prototypes, guide executive technical strategy, and accelerate production adoption "
-            "across cloud infrastructure platforms."
+            (
+                "Northwind Delivery Solutions Architects partner post-sale with enterprise customers "
+                "to architect data lakehouse pipelines, govern security posture, build Python and SQL "
+                "prototypes, guide executive technical strategy, and accelerate production adoption "
+                "across cloud infrastructure platforms."
+            )
         ]
         * 3
     )
