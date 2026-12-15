@@ -9,8 +9,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from role_scout.agent import JobEvaluationAgent, format_trace
+from role_scout.clustering import RoleCluster, cluster_postings, interleave_by_company
 from role_scout.db import JobDB
-from role_scout.digest import ScoredJob, render_digest_markdown, write_digest
+from role_scout.digest import (
+    PreviouslyScoredUpdate,
+    ScoredJob,
+    render_digest_markdown,
+    write_digest,
+)
 from role_scout.eval_harness import (
     format_eval_report,
     load_golden_cases,
@@ -71,21 +77,74 @@ def cmd_run(args: argparse.Namespace) -> int:
             f"dropped {filtered_out_count}."
         )
 
+        clusters = cluster_postings(candidates)
+        print(
+            f"[role_scout] Stage 1.5 clustered {len(candidates)} candidate(s) "
+            f"into {len(clusters)} role family cluster(s)."
+        )
+
         if args.dry_run:
-            for job in candidates[:25]:
-                print(f"  - [{job.company}] {job.title} ({job.location or 'Unspecified'})")
-            if len(candidates) > 25:
-                print(f"  ... and {len(candidates) - 25} more.")
+            for cluster in clusters[:25]:
+                rep = cluster.representative
+                extra = f" ({len(cluster.openings)} openings)" if len(cluster.openings) > 1 else ""
+                print(
+                    f"  - [{cluster.company}] {cluster.display_title}{extra} "
+                    f"({rep.location or 'Unspecified'})"
+                )
+            if len(clusters) > 25:
+                print(f"  ... and {len(clusters) - 25} more.")
             if errors:
                 print("\nFetch warnings:")
                 for err in errors:
                     print(f"  ! {err}")
             return 0
 
+        db.backfill_cluster_keys()
+
+        previously_scored_updates: list[PreviouslyScoredUpdate] = []
+        fresh_clusters: list[RoleCluster] = []
+        grouped_count = 0
+
+        for cluster in clusters:
+            prior = db.find_recent_scored_cluster(cluster.cluster_key, within_days=30)
+            if prior is not None:
+                prior_result = prior["result"]
+                for opening in cluster.openings:
+                    db.record_grouped(
+                        opening,
+                        cluster_key=cluster.cluster_key,
+                        result=prior_result,
+                        digest_date=today,
+                    )
+                grouped_count += len(cluster.openings)
+                previously_scored_updates.append(
+                    PreviouslyScoredUpdate(
+                        company=cluster.company,
+                        display_title=cluster.display_title,
+                        previous_score=int(prior["score"]),
+                        previous_tier=str(prior["tier"]),
+                        previous_digest_date=str(prior["digest_date"] or "unknown"),
+                        previous_url=str(prior["url"]),
+                        new_openings=cluster.openings,
+                    )
+                )
+            else:
+                fresh_clusters.append(cluster)
+
+        if previously_scored_updates:
+            print(
+                f"[role_scout] Matched {len(previously_scored_updates)} cluster(s) "
+                f"({grouped_count} opening(s)) to recently scored role families."
+            )
+
+        ordered_clusters = interleave_by_company(fresh_clusters)
         limit = args.limit if args.limit is not None else cfg.llm.max_jobs_per_run
-        to_score = candidates[:limit]
-        if len(candidates) > limit:
-            print(f"[role_scout] Capping LLM scoring to {limit} jobs this run ({len(candidates) - limit} deferred to next run).")
+        to_score = ordered_clusters[:limit]
+        if len(ordered_clusters) > limit:
+            print(
+                f"[role_scout] Capping LLM scoring to {limit} role cluster(s) this run "
+                f"({len(ordered_clusters) - limit} deferred to next run)."
+            )
 
         scored_items: list[ScoredJob] = []
         provider_name = args.provider or cfg.llm.provider
@@ -121,21 +180,52 @@ def cmd_run(args: argparse.Namespace) -> int:
                     project_path=str(config_path.parent),
                     metadata={"command": "run", "mode": "agent", "jobs_to_score": len(to_score)},
                 ) as vo_session:
-                    for idx, job in enumerate(to_score, start=1):
-                        print(f"[role_scout] Agent ({idx}/{len(to_score)}): {job.company} — {job.title}")
+                    for idx, cluster in enumerate(to_score, start=1):
+                        job = cluster.representative
+                        extra = f" ({len(cluster.openings)} openings)" if len(cluster.openings) > 1 else ""
+                        print(f"[role_scout] Agent ({idx}/{len(to_score)}): {cluster.company} — {cluster.display_title}{extra}")
                         try:
-                            run = agent.evaluate_with_trace(job, vo_session=vo_session)
+                            if len(cluster.openings) > 1:
+                                run = agent.evaluate_with_trace(
+                                    job,
+                                    vo_session=vo_session,
+                                    openings=cluster.openings,
+                                    display_title=cluster.display_title,
+                                )
+                            else:
+                                run = agent.evaluate_with_trace(job, vo_session=vo_session)
                             result = run.result
-                            db.record_scored(job, result, today)
-                            scored_items.append(ScoredJob(job=job, result=result))
+                            db.record_scored(
+                                job,
+                                result,
+                                today,
+                                cluster_key=cluster.cluster_key,
+                            )
+                            for opening in cluster.openings:
+                                if opening.unique_key != job.unique_key:
+                                    db.record_grouped(
+                                        opening,
+                                        cluster_key=cluster.cluster_key,
+                                        result=result,
+                                        digest_date=today,
+                                    )
+                                    grouped_count += 1
+                            scored_items.append(
+                                ScoredJob(
+                                    job=job,
+                                    result=result,
+                                    display_title=cluster.display_title,
+                                    openings=cluster.openings,
+                                )
+                            )
                             saved_note = f", saved={Path(run.trace.saved_posting_path).name}" if run.trace.saved_posting_path else ""
                             print(
                                 f"            -> score={result.score} ({result.tier}), "
                                 f"steps={run.trace.steps}, tools={len(run.trace.tool_calls)}{saved_note}"
                             )
                         except Exception as exc:  # noqa: BLE001
-                            vo_session.error(f"Agent scoring failed for {job.company} — {job.title}: {exc}")
-                            errors.append(f"Agent scoring failed for {job.company} — {job.title}: {exc}")
+                            vo_session.error(f"Agent scoring failed for {cluster.company} — {cluster.display_title}: {exc}")
+                            errors.append(f"Agent scoring failed for {cluster.company} — {cluster.display_title}: {exc}")
             else:
                 resume_text = cfg.paths.resume.read_text(encoding="utf-8")
                 profile_text = cfg.paths.profile.read_text(encoding="utf-8")
@@ -155,23 +245,53 @@ def cmd_run(args: argparse.Namespace) -> int:
                     project_path=str(config_path.parent),
                     metadata={"command": "run", "mode": "single_shot", "jobs_to_score": len(to_score)},
                 ) as vo_session:
-                    for idx, job in enumerate(to_score, start=1):
-                        print(f"[role_scout] Scoring ({idx}/{len(to_score)}): {job.company} — {job.title}")
+                    for idx, cluster in enumerate(to_score, start=1):
+                        job = cluster.representative
+                        extra = f" ({len(cluster.openings)} openings)" if len(cluster.openings) > 1 else ""
+                        print(f"[role_scout] Scoring ({idx}/{len(to_score)}): {cluster.company} — {cluster.display_title}{extra}")
                         vo_session.thinking(
-                            f"Scoring ({idx}/{len(to_score)}): {job.company} — {job.title}",
-                            payload={"company": job.company, "title": job.title},
+                            f"Scoring ({idx}/{len(to_score)}): {cluster.company} — {cluster.display_title}",
+                            payload={"company": cluster.company, "title": cluster.display_title, "openings": len(cluster.openings)},
                         )
                         try:
-                            result = scorer.score(job)
-                            db.record_scored(job, result, today)
-                            scored_items.append(ScoredJob(job=job, result=result))
+                            if len(cluster.openings) > 1:
+                                result = scorer.score(
+                                    job,
+                                    openings=cluster.openings,
+                                    display_title=cluster.display_title,
+                                )
+                            else:
+                                result = scorer.score(job)
+                            db.record_scored(
+                                job,
+                                result,
+                                today,
+                                cluster_key=cluster.cluster_key,
+                            )
+                            for opening in cluster.openings:
+                                if opening.unique_key != job.unique_key:
+                                    db.record_grouped(
+                                        opening,
+                                        cluster_key=cluster.cluster_key,
+                                        result=result,
+                                        digest_date=today,
+                                    )
+                                    grouped_count += 1
+                            scored_items.append(
+                                ScoredJob(
+                                    job=job,
+                                    result=result,
+                                    display_title=cluster.display_title,
+                                    openings=cluster.openings,
+                                )
+                            )
                             vo_session.log(
-                                f"Scored {job.company} — {job.title}: {result.score} ({result.tier})",
-                                payload={"company": job.company, "title": job.title, "score": result.score, "tier": result.tier},
+                                f"Scored {cluster.company} — {cluster.display_title}: {result.score} ({result.tier})",
+                                payload={"company": cluster.company, "title": cluster.display_title, "score": result.score, "tier": result.tier},
                             )
                         except Exception as exc:  # noqa: BLE001
-                            vo_session.error(f"Scoring failed for {job.company} — {job.title}: {exc}")
-                            errors.append(f"Scoring failed for {job.company} — {job.title}: {exc}")
+                            vo_session.error(f"Scoring failed for {cluster.company} — {cluster.display_title}: {exc}")
+                            errors.append(f"Scoring failed for {cluster.company} — {cluster.display_title}: {exc}")
 
         strong_matches = [x for x in scored_items if x.result.score >= cfg.scoring.strong_threshold]
         notable_matches = [x for x in scored_items if x.result.score >= cfg.scoring.notify_min_score]
@@ -200,6 +320,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         errors=errors,
         provider=provider_name,
         model=model_name,
+        previously_scored_updates=previously_scored_updates,
+        grouped_count=grouped_count,
     )
     out_path = write_digest(cfg.paths.digest_dir, today, digest_md)
     print(f"[role_scout] Digest written to {out_path}")
