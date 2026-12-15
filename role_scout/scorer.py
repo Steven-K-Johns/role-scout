@@ -19,7 +19,13 @@ class JobScorer(Protocol):
     provider_name: str
     model_name: str
 
-    def score(self, job: JobPosting) -> ScoreResult: ...
+    def score(
+        self,
+        job: JobPosting,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> ScoreResult: ...
 
 
 def build_system_context(resume_text: str, profile_text: str) -> str:
@@ -36,17 +42,55 @@ def build_system_context(resume_text: str, profile_text: str) -> str:
     )
 
 
-def build_job_prompt(job: JobPosting) -> str:
+def format_openings_context(
+    openings: list[JobPosting] | None = None,
+    display_title: str | None = None,
+    *,
+    is_agent: bool = False,
+) -> str:
+    """Format multi-opening cluster metadata for LLM evaluation prompts."""
+    if not openings or len(openings) <= 1:
+        return ""
+    family = display_title or openings[0].title
+    lines = [
+        "",
+        f"Role Family: {family} ({len(openings)} similar openings at {openings[0].company})",
+        "Openings in this cluster:",
+    ]
+    for opening in openings:
+        loc = opening.location or "Not specified"
+        lines.append(f"- {opening.title} | {loc} | {opening.url}")
+    if is_agent:
+        lines.append(
+            "Note: Evaluate this role family once as a single idea. If it is a Strong Match, "
+            "save at most ONE file to Interesting Job Postings/ named after the role family "
+            "(not one per vertical/region)."
+        )
+    else:
+        lines.append(
+            "Note: Evaluate this role family once as a single idea covering these openings."
+        )
+    return "\n".join(lines) + "\n"
+
+
+def build_job_prompt(
+    job: JobPosting,
+    *,
+    openings: list[JobPosting] | None = None,
+    display_title: str | None = None,
+) -> str:
     jd = job.description_text.strip()
     if len(jd) > MAX_JD_CHARS:
         jd = jd[:MAX_JD_CHARS] + "\n...[truncated]"
+    cluster_block = format_openings_context(openings, display_title, is_agent=False)
     return (
         "Evaluate the following job posting and call the `record_job_score` tool with your structured assessment.\n\n"
         f"Company: {job.company}\n"
         f"Title: {job.title}\n"
         f"Location: {job.location or 'Not specified'}\n"
         f"Department: {job.department or 'Not specified'}\n"
-        f"URL: {job.url}\n\n"
+        f"URL: {job.url}\n"
+        f"{cluster_block}\n"
         "=== JOB DESCRIPTION ===\n"
         f"{jd}\n"
     )
@@ -93,14 +137,20 @@ class GeminiScorer:
             raise RuntimeError(f"Gemini model {model} returned empty response")
         return ScoreResult.model_validate_json(response.text)
 
-    def score(self, job: JobPosting) -> ScoreResult:
-        prompt = build_job_prompt(job)
+    def score(
+        self,
+        job: JobPosting,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> ScoreResult:
+        prompt = build_job_prompt(job, openings=openings, display_title=display_title)
         try:
             return self._call_model(self.model_name, prompt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
             if self.fallback_model and self.fallback_model != self.model_name:
                 return self._call_model(self.fallback_model, prompt)
-            raise exc
+            raise
 
 
 class ClaudeScorer:
@@ -152,14 +202,20 @@ class ClaudeScorer:
                 return ScoreResult.model_validate(block.input)
         raise RuntimeError(f"Claude model {model} did not return record_job_score tool output")
 
-    def score(self, job: JobPosting) -> ScoreResult:
-        prompt = build_job_prompt(job)
+    def score(
+        self,
+        job: JobPosting,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> ScoreResult:
+        prompt = build_job_prompt(job, openings=openings, display_title=display_title)
         try:
             return self._call_model(self.model_name, prompt)
-        except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+        except (anthropic.APIStatusError, anthropic.APIConnectionError):
             if self.fallback_model and self.fallback_model != self.model_name:
                 return self._call_model(self.fallback_model, prompt)
-            raise exc
+            raise
 
 
 class OllamaScorer:
@@ -178,7 +234,13 @@ class OllamaScorer:
         self.host = (host or os.environ.get("OLLAMA_HOST") or "http://localhost:11434").rstrip("/")
         self.system_context = build_system_context(resume_text, profile_text)
 
-    def score(self, job: JobPosting) -> ScoreResult:
+    def score(
+        self,
+        job: JobPosting,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> ScoreResult:
         payload = {
             "model": self.model_name,
             "stream": False,
@@ -186,7 +248,12 @@ class OllamaScorer:
             "options": {"temperature": 0.1},
             "messages": [
                 {"role": "system", "content": self.system_context},
-                {"role": "user", "content": build_job_prompt(job)},
+                {
+                    "role": "user",
+                    "content": build_job_prompt(
+                        job, openings=openings, display_title=display_title
+                    ),
+                },
             ],
         }
         with httpx.Client(timeout=180.0) as client:

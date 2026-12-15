@@ -12,7 +12,8 @@ I built this in two stages because sending every open role straight to an LLM is
 flowchart TD
     ATS["Greenhouse / Lever / Ashby\n+ Remotive / Himalayas"] --> Fetch["Stage 1: Fetch & Parse\n(fetchers/)"]
     Fetch --> Filter["SQLite Dedup + Regex Filters\n(db.py, filters.py)"]
-    Filter --> Mode{"Stage 2 Mode"}
+    Filter --> Cluster["Stage 1.5: Role Clustering\n+ Company Round-Robin\n(clustering.py)"]
+    Cluster --> Mode{"Stage 2 Mode"}
     Mode -->|agent| Agent["Tool-Calling ReAct Loop\n(agent.py)"]
     Mode -->|single_shot| Scorer["Single-Shot Scorer\n(Gemini / Claude / Ollama)"]
     Agent <--> Tools["Read/Write Tools\n(profile, resumes, history)"]
@@ -26,6 +27,11 @@ flowchart TD
 - Pulls active postings concurrently from public Greenhouse, Lever, and Ashby JSON APIs, plus Remotive and Himalayas.
 - Skips anything already seen in SQLite (`data/jobs.db`) or already tracked in `APPLICATIONS.md`.
 - Filters by title and location regexes from `config.yaml`.
+
+**Stage 1.5 (role-family clustering & company interleaving):**
+- Groups regional/vertical clones of the same role family at a company (via normalized title and JD shingle similarity) into a single `RoleCluster`, keeping divergent specialist tracks separate.
+- Matches new openings against role families scored within the past 30 days in SQLite and surfaces them under `New Openings for Previously Scored Roles` without re-spending LLM calls.
+- Interleaves fresh clusters round-robin across companies before applying `max_jobs_per_run`, so one company with many postings cannot crowd out others.
 
 **Stage 2 (LLM scoring):**
 - **Agent mode (default):** `role_scout/agent.py` implements a straightforward ReAct loop directly on the `google-genai` SDK (no LangChain/LangGraph). The agent reads your rubric, picks the right resume variant, checks past `APPLICATIONS.md` notes for calibration, and returns a Pydantic-validated `ScoreResult` plus a full execution trace. It handles `429`/`503` retries, request pacing, and falling back across a list of backup models when a model hits quota.
@@ -43,10 +49,12 @@ git clone https://github.com/Steven-K-Johns/role-scout.git
 cd role-scout
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 ```
 
-Run the offline test suite first (29 tests, no network or API keys needed):
+(`pip install -e .` installs the `role-scout` CLI and runtime dependencies; `.[dev]` adds `pytest` and `ruff`.)
+
+Run the offline test suite first (36 tests, no network or API keys needed):
 
 ```bash
 pytest -v
@@ -63,16 +71,18 @@ cp .env.example .env
 
 ## Usage
 
+Once installed, you can run commands directly with `role-scout` (e.g. `role-scout run --dry-run`) or via `python -m role_scout`.
+
 Preview Stage 1 discovery and filters without making any LLM calls or DB writes:
 
 ```bash
-python -m role_scout run --dry-run
+role-scout run --dry-run
 ```
 
 Run the full pipeline with the Stage 2 agent on a small batch:
 
 ```bash
-python -m role_scout run --agent --limit 5
+role-scout run --agent --limit 5
 ```
 
 Digests are written to `data/digests/YYYY-MM-DD.md`.
@@ -130,12 +140,14 @@ If you want it to run automatically every morning via `launchd`:
 ## Repo Layout
 
 ```text
+pyproject.toml               # Package metadata, console script entry point, and ruff/pytest config
 config.yaml                  # ATS boards, aggregators, regex filters, LLM & path settings
 .env.example                 # API key template
 requirements.txt             # Dependencies
 role_scout/
   agent.py                   # ReAct tool-calling loop, retries, model fallback cascade
   cli.py                     # CLI entry point
+  clustering.py              # Stage 1.5 role-family clustering & company round-robin
   db.py                      # SQLite storage and deduplication
   digest.py                  # Daily Markdown digest renderer
   eval_harness.py            # Golden eval runner and anti-leakage filtering

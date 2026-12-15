@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import httpx
 
@@ -53,7 +53,7 @@ def parse_lever_payload(company: CompanyTarget, data: list[dict]) -> list[JobPos
         created_ms = item.get("createdAt")
         posted_at = None
         if isinstance(created_ms, (int, float)):
-            posted_at = datetime.fromtimestamp(created_ms / 1000, tz=timezone.utc).isoformat()
+            posted_at = datetime.fromtimestamp(created_ms / 1000, tz=UTC).isoformat()
 
         postings.append(
             JobPosting(

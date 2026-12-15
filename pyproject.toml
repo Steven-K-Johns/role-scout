@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "role-scout"
+version = "0.1.0"
+description = "Local ATS job discovery, LLM scoring, and daily Markdown digest."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Steven K. Johns" }]
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27.0",
+    "pyyaml>=6.0.2",
+    "pydantic>=2.9.0",
+    "anthropic>=0.40.0",
+    "google-genai>=1.0.0",
+    "python-dotenv>=1.0.1",
+    "mcp>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[project.scripts]
+role-scout = "role_scout.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["role_scout*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120

@@ -8,12 +8,14 @@ continues working cleanly even if `agent-vo` is not installed, disabled via
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 try:
-    from agent_vo import AgentOfficeClient, AgentSession, track_agent as _vo_track_agent
+    from agent_vo import AgentOfficeClient, AgentSession
+    from agent_vo import track_agent as _vo_track_agent
 
     AGENT_VO_AVAILABLE = True
 except (ImportError, OSError):

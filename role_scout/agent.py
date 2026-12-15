@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Self, TextIO
 
 from google import genai
 from google.genai import types as genai_types
@@ -27,7 +27,7 @@ from role_scout.models import (
     ToolCallRecord,
     TraceExportRecord,
 )
-from role_scout.scorer import MAX_JD_CHARS
+from role_scout.scorer import MAX_JD_CHARS, format_openings_context
 from role_scout.telemetry import NoOpAgentSession, track_job_agent
 from role_scout.tools import ToolContext, execute_tool
 
@@ -67,10 +67,16 @@ def _build_system_instruction(strong_threshold: int, allow_writes: bool) -> str:
     )
 
 
-def build_agent_job_prompt(job: JobPosting) -> str:
+def build_agent_job_prompt(
+    job: JobPosting,
+    *,
+    openings: list[JobPosting] | None = None,
+    display_title: str | None = None,
+) -> str:
     jd = job.description_text.strip()
     if len(jd) > MAX_JD_CHARS:
         jd = jd[:MAX_JD_CHARS] + "\n...[truncated]"
+    cluster_block = format_openings_context(openings, display_title, is_agent=True)
     return (
         "Investigate and evaluate the following job posting using your tools, then call "
         "`submit_evaluation` with your calibrated assessment.\n\n"
@@ -78,7 +84,8 @@ def build_agent_job_prompt(job: JobPosting) -> str:
         f"Title: {job.title}\n"
         f"Location: {job.location or 'Not specified'}\n"
         f"Department: {job.department or 'Not specified'}\n"
-        f"URL: {job.url}\n\n"
+        f"URL: {job.url}\n"
+        f"{cluster_block}\n"
         "=== JOB DESCRIPTION ===\n"
         f"{jd}\n"
     )
@@ -336,13 +343,22 @@ class JobEvaluationAgent:
         model: str,
         job: JobPosting,
         vo_session: Any | None = None,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
     ) -> AgentRunResult:
         session = vo_session if vo_session is not None else NoOpAgentSession()
         started = time.perf_counter()
         contents: list[Any] = [
             genai_types.Content(
                 role="user",
-                parts=[genai_types.Part.from_text(text=build_agent_job_prompt(job))],
+                parts=[
+                    genai_types.Part.from_text(
+                        text=build_agent_job_prompt(
+                            job, openings=openings, display_title=display_title
+                        )
+                    )
+                ],
             )
         ]
 
@@ -537,7 +553,7 @@ class JobEvaluationAgent:
                     contents=contents,
                     config=config,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if _is_daily_quota_error(exc) or _is_model_unavailable_error(exc):
                     self._exhausted_models.add(model)
                     vo_session.log(
@@ -555,7 +571,14 @@ class JobEvaluationAgent:
                     continue
                 raise
 
-    def _run_with_fallback(self, job: JobPosting, vo_session: Any) -> AgentRunResult:
+    def _run_with_fallback(
+        self,
+        job: JobPosting,
+        vo_session: Any,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> AgentRunResult:
         chain = [self.model_name, *self.fallback_models]
         candidates = [m for m in chain if m not in self._exhausted_models]
         if not candidates:
@@ -566,8 +589,14 @@ class JobEvaluationAgent:
         last_exc: Exception | None = None
         for idx, candidate in enumerate(candidates):
             try:
-                return self._run_loop(candidate, job, vo_session=vo_session)
-            except Exception as exc:  # noqa: BLE001
+                return self._run_loop(
+                    candidate,
+                    job,
+                    vo_session=vo_session,
+                    openings=openings,
+                    display_title=display_title,
+                )
+            except Exception as exc:
                 last_exc = exc
                 remaining = [m for m in candidates[idx + 1 :] if m not in self._exhausted_models]
                 if remaining:
@@ -576,7 +605,7 @@ class JobEvaluationAgent:
                         payload={"error": str(exc)[:300], "fallback_model": remaining[0]},
                     )
                     continue
-                raise exc
+                raise
 
         assert last_exc is not None
         raise last_exc
@@ -586,10 +615,14 @@ class JobEvaluationAgent:
         job: JobPosting,
         *,
         vo_session: Any | None = None,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
     ) -> AgentRunResult:
         """Run the agent loop and return both the ScoreResult and full AgentTrace."""
         if vo_session is not None:
-            return self._run_with_fallback(job, vo_session)
+            return self._run_with_fallback(
+                job, vo_session, openings=openings, display_title=display_title
+            )
 
         with track_job_agent(
             self.agent_name,
@@ -598,11 +631,21 @@ class JobEvaluationAgent:
             metadata={"company": job.company, "title": job.title},
             enabled=self.vo_enabled,
         ) as session:
-            return self._run_with_fallback(job, session)
+            return self._run_with_fallback(
+                job, session, openings=openings, display_title=display_title
+            )
 
-    def score(self, job: JobPosting) -> ScoreResult:
+    def score(
+        self,
+        job: JobPosting,
+        *,
+        openings: list[JobPosting] | None = None,
+        display_title: str | None = None,
+    ) -> ScoreResult:
         """JobScorer protocol method: returns only the structured ScoreResult."""
-        return self.evaluate_with_trace(job).result
+        return self.evaluate_with_trace(
+            job, openings=openings, display_title=display_title
+        ).result
 
 
 def format_trace(run: AgentRunResult) -> str:
@@ -611,8 +654,10 @@ def format_trace(run: AgentRunResult) -> str:
     r = run.result
     lines = [
         f"=== Agent Trace ({t.model}) ===",
-        f"Steps: {t.steps} | Duration: {t.total_duration_ms:.0f} ms | "
-        f"Tokens: {t.prompt_tokens} in / {t.output_tokens} out | Exit: {t.terminated_by}",
+        (
+            f"Steps: {t.steps} | Duration: {t.total_duration_ms:.0f} ms | "
+            f"Tokens: {t.prompt_tokens} in / {t.output_tokens} out | Exit: {t.terminated_by}"
+        ),
     ]
     if t.saved_posting_path:
         lines.append(f"Saved posting: {t.saved_posting_path}")
@@ -655,7 +700,7 @@ class TraceJsonlWriter:
         self.append = append
         self._fp: TextIO | None = None
 
-    def __enter__(self) -> TraceJsonlWriter:
+    def __enter__(self) -> Self:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
         mode = "a" if self.append else "w"
         self._fp = self.out_path.open(mode, encoding="utf-8")
@@ -667,7 +712,7 @@ class TraceJsonlWriter:
         self._fp.write(record.model_dump_json() + "\n")
         self._fp.flush()
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
         if self._fp is not None:
             self._fp.close()
             self._fp = None

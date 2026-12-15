@@ -22,12 +22,10 @@ from role_scout.db import JobDB
 from role_scout.fetchers import fetch_all_companies
 from role_scout.filters import check_filter, parse_applications_md
 from role_scout.models import CompanyTarget, JobPosting, load_config
-from role_scout.tools import (
-    ToolContext,
-    get_candidate_profile as _get_candidate_profile,
-    list_saved_postings as _list_saved_postings,
-    search_application_history as _search_application_history,
-)
+from role_scout.tools import ToolContext
+from role_scout.tools import get_candidate_profile as _get_candidate_profile
+from role_scout.tools import list_saved_postings as _list_saved_postings
+from role_scout.tools import search_application_history as _search_application_history
 
 DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.yaml"
 

@@ -75,9 +75,10 @@ def check_filter(
             return False, f"title_exclude:{pattern}"
 
     # 3. Title include: at least one must match (if configured)
-    if filters.title_include:
-        if not any(re.search(pattern, title, re.IGNORECASE) for pattern in filters.title_include):
-            return False, "title_no_match"
+    if filters.title_include and not any(
+        re.search(pattern, title, re.IGNORECASE) for pattern in filters.title_include
+    ):
+        return False, "title_no_match"
 
     # 4. Location filter (only reject if location is explicitly provided and fails rules)
     loc = job.location.strip()
