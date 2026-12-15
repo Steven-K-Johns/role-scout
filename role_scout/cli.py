@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -33,7 +33,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     load_dotenv(config_path.parent / ".env")
     cfg = load_config(config_path)
 
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     today = date.today().isoformat()
 
     enabled_aggs = [a for a in cfg.aggregators if a.enabled]

@@ -84,6 +84,6 @@ def discover_ats_slug(slug: str, timeout: float = 10.0) -> list[tuple[str, int]]
                     matches.append((ats, len(data)))
                 elif ats == "ashby" and isinstance(data, dict) and "jobs" in data:
                     matches.append((ats, len(data["jobs"])))
-            except Exception:  # noqa: BLE001
+            except Exception:  # noqa: BLE001, S112
                 continue
     return matches

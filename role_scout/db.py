@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Self
 
 from role_scout.models import JobPosting, ScoreResult
 
@@ -48,7 +49,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 
 def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class JobDB:
@@ -63,7 +64,7 @@ class JobDB:
     def close(self) -> None:
         self.conn.close()
 
-    def __enter__(self) -> JobDB:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *args: object) -> None:

@@ -97,10 +97,10 @@ class GeminiScorer:
         prompt = build_job_prompt(job)
         try:
             return self._call_model(self.model_name, prompt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
             if self.fallback_model and self.fallback_model != self.model_name:
                 return self._call_model(self.fallback_model, prompt)
-            raise exc
+            raise
 
 
 class ClaudeScorer:
@@ -156,10 +156,10 @@ class ClaudeScorer:
         prompt = build_job_prompt(job)
         try:
             return self._call_model(self.model_name, prompt)
-        except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
+        except (anthropic.APIStatusError, anthropic.APIConnectionError):
             if self.fallback_model and self.fallback_model != self.model_name:
                 return self._call_model(self.fallback_model, prompt)
-            raise exc
+            raise
 
 
 class OllamaScorer:

@@ -43,8 +43,10 @@ git clone https://github.com/Steven-K-Johns/role-scout.git
 cd role-scout
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev]"
 ```
+
+(`pip install -e .` installs the `role-scout` CLI and runtime dependencies; `.[dev]` adds `pytest` and `ruff`.)
 
 Run the offline test suite first (29 tests, no network or API keys needed):
 
@@ -63,16 +65,18 @@ cp .env.example .env
 
 ## Usage
 
+Once installed, you can run commands directly with `role-scout` (e.g. `role-scout run --dry-run`) or via `python -m role_scout`.
+
 Preview Stage 1 discovery and filters without making any LLM calls or DB writes:
 
 ```bash
-python -m role_scout run --dry-run
+role-scout run --dry-run
 ```
 
 Run the full pipeline with the Stage 2 agent on a small batch:
 
 ```bash
-python -m role_scout run --agent --limit 5
+role-scout run --agent --limit 5
 ```
 
 Digests are written to `data/digests/YYYY-MM-DD.md`.
@@ -130,6 +134,7 @@ If you want it to run automatically every morning via `launchd`:
 ## Repo Layout
 
 ```text
+pyproject.toml               # Package metadata, console script entry point, and ruff/pytest config
 config.yaml                  # ATS boards, aggregators, regex filters, LLM & path settings
 .env.example                 # API key template
 requirements.txt             # Dependencies

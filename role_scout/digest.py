@@ -87,9 +87,11 @@ def render_digest_markdown(
     parts: list[str] = [
         f"# Role Scout Digest — {digest_date}",
         "",
-        f"**Summary:** {len(strong)} strong ({scoring_cfg.strong_threshold}+) · "
-        f"{len(worth)} worth a look ({scoring_cfg.worth_a_look_threshold}–{scoring_cfg.strong_threshold - 1}) · "
-        f"{len(skipped)} skipped (<{scoring_cfg.worth_a_look_threshold})",
+        (
+            f"**Summary:** {len(strong)} strong ({scoring_cfg.strong_threshold}+) · "
+            f"{len(worth)} worth a look ({scoring_cfg.worth_a_look_threshold}–{scoring_cfg.strong_threshold - 1}) · "
+            f"{len(skipped)} skipped (<{scoring_cfg.worth_a_look_threshold})"
+        ),
         "",
     ]
 

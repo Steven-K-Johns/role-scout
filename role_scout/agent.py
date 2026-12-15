@@ -530,7 +530,7 @@ class JobEvaluationAgent:
                     contents=contents,
                     config=config,
                 )
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 if _is_daily_quota_error(exc) or _is_model_unavailable_error(exc):
                     self._exhausted_models.add(model)
                     vo_session.log(
@@ -560,7 +560,7 @@ class JobEvaluationAgent:
         for idx, candidate in enumerate(candidates):
             try:
                 return self._run_loop(candidate, job, vo_session=vo_session)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 last_exc = exc
                 remaining = [m for m in candidates[idx + 1 :] if m not in self._exhausted_models]
                 if remaining:
@@ -569,7 +569,7 @@ class JobEvaluationAgent:
                         payload={"error": str(exc)[:300], "fallback_model": remaining[0]},
                     )
                     continue
-                raise exc
+                raise
 
         assert last_exc is not None
         raise last_exc
@@ -604,8 +604,10 @@ def format_trace(run: AgentRunResult) -> str:
     r = run.result
     lines = [
         f"=== Agent Trace ({t.model}) ===",
-        f"Steps: {t.steps} | Duration: {t.total_duration_ms:.0f} ms | "
-        f"Tokens: {t.prompt_tokens} in / {t.output_tokens} out | Exit: {t.terminated_by}",
+        (
+            f"Steps: {t.steps} | Duration: {t.total_duration_ms:.0f} ms | "
+            f"Tokens: {t.prompt_tokens} in / {t.output_tokens} out | Exit: {t.terminated_by}"
+        ),
     ]
     if t.saved_posting_path:
         lines.append(f"Saved posting: {t.saved_posting_path}")

@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -314,7 +314,7 @@ def run_eval_suite(
     return EvalSummary(
         mode=mode,
         model=model_name,
-        timestamp_utc=datetime.now(timezone.utc).isoformat(),
+        timestamp_utc=datetime.now(UTC).isoformat(),
         total_cases=total,
         passed_cases=passed_count,
         pass_rate=round(passed_count / total, 3) if total else 0.0,
@@ -367,7 +367,7 @@ def format_eval_report(summary: EvalSummary) -> str:
 def save_eval_report(summary: EvalSummary, out_dir: Path) -> Path:
     """Persist an EvalSummary as JSON for cross-run comparison."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out_path = out_dir / f"{stamp}_{summary.mode}.json"
     out_path.write_text(json.dumps(summary.model_dump(), indent=2), encoding="utf-8")
     return out_path
