@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -17,8 +18,14 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, Field
 
-from role_scout.agent import JobEvaluationAgent
-from role_scout.models import AgentTrace, AppConfig, JobPosting, ScoreResult
+from role_scout.agent import JobEvaluationAgent, TraceJsonlWriter
+from role_scout.models import (
+    AgentTrace,
+    AppConfig,
+    JobPosting,
+    ScoreResult,
+    TraceExportRecord,
+)
 from role_scout.scorer import create_scorer
 from role_scout.telemetry import track_job_agent
 from role_scout.tools import ToolContext
@@ -177,6 +184,7 @@ def run_eval_suite(
     *,
     mode: Literal["agent", "single_shot"] = "agent",
     model_override: str | None = None,
+    trace_out: Path | None = None,
 ) -> EvalSummary:
     """Execute all golden cases in read-only mode and compute aggregate eval metrics."""
     model_name = model_override or cfg.llm.model
@@ -196,11 +204,19 @@ def run_eval_suite(
     )
 
     results: list[CaseEvalResult] = []
-    with track_job_agent(
-        f"Role Scout Eval ({mode})",
-        model=model_name,
-        metadata={"command": "eval", "mode": mode, "total_cases": len(cases)},
-    ) as vo_session:
+    with ExitStack() as stack:
+        vo_session = stack.enter_context(
+            track_job_agent(
+                f"Role Scout Eval ({mode})",
+                model=model_name,
+                metadata={"command": "eval", "mode": mode, "total_cases": len(cases)},
+            )
+        )
+        trace_writer = (
+            stack.enter_context(TraceJsonlWriter(trace_out))
+            if trace_out is not None
+            else None
+        )
         for idx, case in enumerate(cases, start=1):
             print(f"[eval:{mode}] ({idx}/{len(cases)}) {case.id} — {case.company}: {case.title}")
             job = JobPosting(
@@ -273,6 +289,23 @@ def run_eval_suite(
                         checks=checks,
                     )
                 )
+                if trace_writer is not None:
+                    trace_writer.write(
+                        TraceExportRecord(
+                            timestamp_utc=datetime.now(timezone.utc).isoformat(),
+                            source="eval",
+                            mode=mode,
+                            case_id=case.id,
+                            company=case.company,
+                            title=case.title,
+                            location=case.location,
+                            url=case.url,
+                            result=score_res,
+                            trace=trace,
+                            passed=all_passed,
+                            error=None,
+                        )
+                    )
                 status = "PASS" if all_passed else "FAIL"
                 vo_session.log(
                     f"[{status}] {case.id}: score={score_res.score} (band {case.min_score}-{case.max_score})",
@@ -302,6 +335,23 @@ def run_eval_suite(
                         error=str(exc),
                     )
                 )
+                if trace_writer is not None:
+                    trace_writer.write(
+                        TraceExportRecord(
+                            timestamp_utc=datetime.now(timezone.utc).isoformat(),
+                            source="eval",
+                            mode=mode,
+                            case_id=case.id,
+                            company=case.company,
+                            title=case.title,
+                            location=case.location,
+                            url=case.url,
+                            result=None,
+                            trace=None,
+                            passed=False,
+                            error=str(exc),
+                        )
+                    )
                 print(f"           -> ERROR: {exc}")
 
     total = len(results)

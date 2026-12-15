@@ -85,10 +85,10 @@ python -m role_scout run --provider ollama --model gemma3:12b --limit 5
 python -m role_scout run --provider claude --limit 5
 
 # Inspect a single local posting file with full tool-call trace (read-only)
-python -m role_scout inspect path/to/posting.txt --company "Acme" --title "Senior Backend Engineer"
+python -m role_scout inspect path/to/posting.txt --company "Acme" --title "Senior Backend Engineer" --trace-out data/inspect_trace.jsonl
 
-# Run the golden eval suite and save a Markdown report
-python -m role_scout eval --mode agent --save-report
+# Run the golden eval suite, save a JSON report, and export per-case traces to JSONL
+python -m role_scout eval --mode agent --save-report --trace-out data/eval_traces.jsonl
 
 # Check a company's ATS board slug before adding it to config.yaml
 python -m role_scout discover-ats stripe

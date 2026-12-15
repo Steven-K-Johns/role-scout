@@ -11,15 +11,22 @@ import json
 import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
 
 from google import genai
 from google.genai import types as genai_types
 from pydantic import ValidationError
 
-from role_scout.models import AgentTrace, JobPosting, ScoreResult, ToolCallRecord
+from role_scout.models import (
+    AgentTrace,
+    JobPosting,
+    ScoreResult,
+    ToolCallRecord,
+    TraceExportRecord,
+)
 from role_scout.scorer import MAX_JD_CHARS
 from role_scout.telemetry import NoOpAgentSession, track_job_agent
 from role_scout.tools import ToolContext, execute_tool
@@ -638,3 +645,43 @@ def format_trace(run: AgentRunResult) -> str:
         lines.append("Questions to Ask:")
         lines.extend(f"  ? {q}" for q in r.questions_to_ask)
     return "\n".join(lines)
+
+
+class TraceJsonlWriter:
+    """Context manager that streams TraceExportRecord objects to a JSONL file."""
+
+    def __init__(self, out_path: Path, *, append: bool = False) -> None:
+        self.out_path = Path(out_path)
+        self.append = append
+        self._fp: TextIO | None = None
+
+    def __enter__(self) -> TraceJsonlWriter:
+        self.out_path.parent.mkdir(parents=True, exist_ok=True)
+        mode = "a" if self.append else "w"
+        self._fp = self.out_path.open(mode, encoding="utf-8")
+        return self
+
+    def write(self, record: TraceExportRecord) -> None:
+        if self._fp is None:
+            raise RuntimeError("TraceJsonlWriter must be used as a context manager.")
+        self._fp.write(record.model_dump_json() + "\n")
+        self._fp.flush()
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        if self._fp is not None:
+            self._fp.close()
+            self._fp = None
+
+
+def write_trace_jsonl(
+    records: Sequence[TraceExportRecord],
+    out_path: Path,
+    *,
+    append: bool = False,
+) -> Path:
+    """Write TraceExportRecord items as newline-delimited JSON and return the output path."""
+    path = Path(out_path)
+    with TraceJsonlWriter(path, append=append) as writer:
+        for record in records:
+            writer.write(record)
+    return path
