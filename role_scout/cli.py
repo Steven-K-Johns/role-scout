@@ -8,7 +8,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from role_scout.agent import JobEvaluationAgent, format_trace
+from role_scout.agent import JobEvaluationAgent, format_trace, write_trace_jsonl
 from role_scout.clustering import RoleCluster, cluster_postings, interleave_by_company
 from role_scout.db import JobDB
 from role_scout.digest import (
@@ -25,7 +25,7 @@ from role_scout.eval_harness import (
 )
 from role_scout.fetchers import discover_ats_slug, fetch_all_companies
 from role_scout.filters import check_filter, parse_applications_md
-from role_scout.models import JobPosting, load_config
+from role_scout.models import JobPosting, TraceExportRecord, load_config
 from role_scout.notify import send_macos_notification
 from role_scout.scorer import create_scorer
 from role_scout.telemetry import track_job_agent
@@ -424,6 +424,21 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     print(f"[role_scout] Running Stage 2 agent on '{posting_path.name}' (allow_writes={args.allow_save})...\n")
     run = agent.evaluate_with_trace(job)
     print(format_trace(run))
+    if args.trace_out:
+        trace_out_path = Path(args.trace_out).resolve()
+        record = TraceExportRecord(
+            timestamp_utc=datetime.now(UTC).isoformat(),
+            source="inspect",
+            mode="agent",
+            company=job.company,
+            title=job.title,
+            location=job.location,
+            url=job.url,
+            result=run.result,
+            trace=run.trace,
+        )
+        write_trace_jsonl([record], trace_out_path)
+        print(f"\n[role_scout] Trace JSONL written to {trace_out_path}")
     return 0
 
 
@@ -443,11 +458,13 @@ def cmd_eval(args: argparse.Namespace) -> int:
             print(f"No golden case found with id '{args.case}'.")
             return 1
 
+    trace_out_path = Path(args.trace_out).resolve() if args.trace_out else None
     summary = run_eval_suite(
         cfg,
         cases,
         mode=args.mode,
         model_override=args.model,
+        trace_out=trace_out_path,
     )
     print("\n" + format_eval_report(summary))
 
@@ -455,6 +472,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
         report_dir = cfg.paths.db.parent / "eval_runs"
         saved = save_eval_report(summary, report_dir)
         print(f"\n[role_scout] Eval report saved to {saved}")
+
+    if trace_out_path is not None:
+        print(f"\n[role_scout] Trace JSONL written to {trace_out_path}")
 
     return 0 if summary.passed_cases == summary.total_cases else 1
 
@@ -485,6 +505,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_insp.add_argument("--model", default=None, help="Override Gemini model name")
     p_insp.add_argument("--max-steps", type=int, default=None, help="Override max agent steps")
     p_insp.add_argument("--allow-save", action="store_true", help="Allow saving strong matches to Interesting Job Postings/")
+    p_insp.add_argument("--trace-out", default=None, help="Export the AgentTrace record to a JSONL file")
     p_insp.set_defaults(func=cmd_inspect)
 
     p_eval = sub.add_parser("eval", help="Run the golden eval harness (agent vs single_shot)")
@@ -493,6 +514,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument("--model", default=None, help="Override Gemini model name")
     p_eval.add_argument("--cases-file", default=None, help="Path to golden_cases.yaml")
     p_eval.add_argument("--save-report", action="store_true", help="Save JSON eval report to data/eval_runs/")
+    p_eval.add_argument("--trace-out", default=None, help="Export per-case AgentTrace records to a JSONL file")
     p_eval.set_defaults(func=cmd_eval)
 
     p_disc = sub.add_parser("discover-ats", help="Probe Greenhouse/Lever/Ashby for a company slug")

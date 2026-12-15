@@ -104,6 +104,23 @@ class AgentTrace(BaseModel):
     terminated_by: Literal["submit_evaluation", "forced_submit", "max_steps_error"] = "submit_evaluation"
 
 
+class TraceExportRecord(BaseModel):
+    """Single JSONL record capturing an evaluation's context, score result, and AgentTrace."""
+
+    timestamp_utc: str
+    source: Literal["inspect", "eval"]
+    mode: Literal["agent", "single_shot"] = "agent"
+    case_id: str | None = None
+    company: str
+    title: str
+    location: str = ""
+    url: str = ""
+    result: ScoreResult | None = None
+    trace: AgentTrace | None = None
+    passed: bool | None = None
+    error: str | None = None
+
+
 class PathsConfig(BaseModel):
     resume: Path
     applications: Path

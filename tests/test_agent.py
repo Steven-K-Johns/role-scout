@@ -10,8 +10,19 @@ from typing import Any
 
 from google.genai import types as genai_types
 
-from role_scout.agent import JobEvaluationAgent, build_gemini_tools
-from role_scout.models import JobPosting
+from role_scout.agent import (
+    JobEvaluationAgent,
+    TraceJsonlWriter,
+    build_gemini_tools,
+    write_trace_jsonl,
+)
+from role_scout.models import (
+    AgentTrace,
+    JobPosting,
+    ScoreResult,
+    ToolCallRecord,
+    TraceExportRecord,
+)
 from role_scout.tools import ToolContext
 
 
@@ -430,3 +441,59 @@ def test_llm_config_resolved_fallback_models_deduplicates() -> None:
         fallback_models=["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemma-4-31b-it"],
     )
     assert cfg.resolved_fallback_models() == ["gemini-3.5-flash-lite", "gemma-4-31b-it"]
+
+
+def _sample_trace_record(company: str = "Acme") -> TraceExportRecord:
+    return TraceExportRecord(
+        timestamp_utc="2026-12-15T12:00:00+00:00",
+        source="inspect",
+        mode="agent",
+        company=company,
+        title="Senior Backend Engineer",
+        location="Remote - US",
+        url="https://example.com/jobs/1",
+        result=ScoreResult(
+            score=85,
+            tier="strong",
+            fit_summary="Strong backend fit.",
+        ),
+        trace=AgentTrace(
+            model="gemini-2.5-flash",
+            steps=2,
+            tool_calls=[
+                ToolCallRecord(step=1, name="get_candidate_profile", args={}, result_preview="...", ok=True),
+                ToolCallRecord(step=2, name="submit_evaluation", args={"score": 85, "tier": "strong"}, result_preview="accepted", ok=True),
+            ],
+            prompt_tokens=150,
+            output_tokens=45,
+        ),
+    )
+
+
+def test_write_trace_jsonl_creates_dirs_round_trips_and_overwrites_or_appends(tmp_path: Path) -> None:
+    out_path = tmp_path / "nested" / "traces" / "run.jsonl"
+    rec1 = _sample_trace_record("Acme")
+    rec2 = _sample_trace_record("Beta")
+
+    returned = write_trace_jsonl([rec1], out_path)
+    assert returned == out_path
+    assert out_path.exists()
+
+    lines = out_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    loaded1 = TraceExportRecord.model_validate_json(lines[0])
+    assert loaded1 == rec1
+
+    # Default overwrite replaces existing content
+    write_trace_jsonl([rec2], out_path)
+    lines = out_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert TraceExportRecord.model_validate_json(lines[0]).company == "Beta"
+
+    # Append mode preserves existing records and adds new ones
+    with TraceJsonlWriter(out_path, append=True) as writer:
+        writer.write(rec1)
+
+    lines = out_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    assert [TraceExportRecord.model_validate_json(line).company for line in lines] == ["Beta", "Acme"]
