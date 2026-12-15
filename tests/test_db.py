@@ -1,6 +1,8 @@
 """Unit tests for SQLite persistence and deduplication."""
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import sqlite3
 
 from role_scout.db import JobDB
 from role_scout.models import JobPosting, ScoreResult
@@ -66,3 +68,80 @@ def test_db_dedup_and_stats(tmp_path: Path) -> None:
         assert stats["strong_80_plus"] == 1
         assert stats["runs"] == 1
         assert stats["top_jobs"][0]["score"] == 88
+
+
+def test_db_cluster_migration_grouped_and_recent_lookup(tmp_path: Path) -> None:
+    db_path = tmp_path / "legacy.db"
+    # Seed a legacy DB without cluster_key column
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE jobs (
+            ats TEXT NOT NULL,
+            company TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            location TEXT NOT NULL,
+            url TEXT NOT NULL,
+            department TEXT,
+            posted_at TEXT,
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            status TEXT NOT NULL,
+            filter_reason TEXT,
+            score INTEGER,
+            tier TEXT,
+            score_json TEXT,
+            digest_date TEXT,
+            PRIMARY KEY (ats, company, external_id)
+        );
+        """
+    )
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+    legacy_score = _score(79).model_dump_json()
+    conn.execute(
+        """
+        INSERT INTO jobs (
+            ats, company, external_id, title, location, url,
+            first_seen_at, last_seen_at, status, score, tier, score_json, digest_date
+        ) VALUES ('greenhouse', 'Northwind', 'old1', 'Solutions Architect - Retail',
+                  'United States', 'https://example.com/old1', ?, ?, 'scored', 79, 'worth_a_look', ?, '2026-10-01')
+        """,
+        (old_ts, old_ts, legacy_score),
+    )
+    conn.commit()
+    conn.close()
+
+    with JobDB(db_path) as db:
+        updated = db.backfill_cluster_keys()
+        assert updated == 1
+        # Outside 30-day window -> None
+        assert db.find_recent_scored_cluster("northwind::solutions architect", within_days=30) is None
+
+        rep = JobPosting(
+            ats="greenhouse",
+            company="Northwind",
+            external_id="dsa1",
+            title="Delivery Solutions Architect - Digital Native",
+            location="United States (Remote)",
+            url="https://example.com/dsa1",
+        )
+        sib = JobPosting(
+            ats="greenhouse",
+            company="Northwind",
+            external_id="dsa2",
+            title="Delivery Solutions Architect - Financial Services",
+            location="Remote - Texas",
+            url="https://example.com/dsa2",
+        )
+        cluster_key = "northwind::delivery solutions architect"
+        db.record_scored(rep, _score(92), "2026-12-14", cluster_key=cluster_key)
+        db.record_grouped(sib, cluster_key=cluster_key, result=_score(92), digest_date="2026-12-14")
+
+        assert db.is_seen(sib) is True
+        # Grouped siblings do not inflate scored stats
+        assert db.get_stats()["scored"] == 2
+        recent = db.find_recent_scored_cluster(cluster_key, within_days=30)
+        assert recent is not None
+        assert recent["score"] == 92
+        assert recent["url"] == "https://example.com/dsa1"

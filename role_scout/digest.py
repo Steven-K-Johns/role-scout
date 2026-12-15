@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from role_scout.clustering import extract_variant_label
 from role_scout.models import JobPosting, ScoreResult, ScoringConfig
 
 
@@ -12,25 +13,68 @@ from role_scout.models import JobPosting, ScoreResult, ScoringConfig
 class ScoredJob:
     job: JobPosting
     result: ScoreResult
+    display_title: str | None = None
+    openings: list[JobPosting] = field(default_factory=list)
+
+
+@dataclass
+class PreviouslyScoredUpdate:
+    company: str
+    display_title: str
+    previous_score: int
+    previous_tier: str
+    previous_digest_date: str
+    previous_url: str
+    new_openings: list[JobPosting]
+
+
+def _render_openings_lines(openings: list[JobPosting], display_title: str) -> list[str]:
+    lines = [f"- **Openings ({len(openings)}):**"]
+    for opening in openings:
+        label = extract_variant_label(opening, display_title)
+        loc = opening.location or "Unspecified"
+        lines.append(f"  - [{label}]({opening.url}) — {loc}")
+    return lines
 
 
 def _render_strong_card(item: ScoredJob) -> str:
     j, r = item.job, item.result
+    title = item.display_title or j.title
+    multi = len(item.openings) > 1
+    heading_suffix = f" ({len(item.openings)} openings)" if multi else ""
     on_call_line = (
         f"⚠️ **On-call flagged:** {r.on_call_evidence or 'Mentioned in posting'}"
         if r.on_call_flag
         else "No on-call mentioned"
     )
     lines = [
-        f"### [{r.score}] {j.company} — {j.title}",
-        f"- **Link:** {j.url}",
-        f"- **Location:** {r.location_remote} (ATS: {j.location or 'Unspecified'})",
-        f"- **Comp:** {r.comp_range}",
-        f"- **On-call:** {on_call_line}",
-        "",
-        f"**Fit Summary:** {r.fit_summary}",
-        "",
+        f"### [{r.score}] {j.company} — {title}{heading_suffix}",
     ]
+    if multi:
+        lines.extend(
+            [
+                f"- **Location:** {r.location_remote} (Representative ATS: {j.location or 'Unspecified'})",
+                f"- **Comp:** {r.comp_range}",
+                f"- **On-call:** {on_call_line}",
+                *_render_openings_lines(item.openings, title),
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                f"- **Link:** {j.url}",
+                f"- **Location:** {r.location_remote} (ATS: {j.location or 'Unspecified'})",
+                f"- **Comp:** {r.comp_range}",
+                f"- **On-call:** {on_call_line}",
+            ]
+        )
+    lines.extend(
+        [
+            "",
+            f"**Fit Summary:** {r.fit_summary}",
+            "",
+        ]
+    )
     if r.strengths:
         lines.append("**Strengths:**")
         lines.extend(f"- {s}" for s in r.strengths)
@@ -49,11 +93,24 @@ def _render_strong_card(item: ScoredJob) -> str:
 
 def _render_compact_card(item: ScoredJob) -> str:
     j, r = item.job, item.result
+    title = item.display_title or j.title
+    multi = len(item.openings) > 1
+    heading_suffix = f" ({len(item.openings)} openings)" if multi else ""
     on_call_badge = " | ⚠️ On-call" if r.on_call_flag else ""
     gaps_inline = "; ".join(r.gaps[:3]) if r.gaps else "None noted"
+    if multi:
+        lines = [
+            f"### [{r.score}] {j.company} — {title}{heading_suffix}",
+            f"- **Location:** {r.location_remote} | **Comp:** {r.comp_range}{on_call_badge}",
+            *_render_openings_lines(item.openings, title),
+            f"- **Summary:** {r.fit_summary}",
+            f"- **Key Gaps:** {gaps_inline}",
+            "",
+        ]
+        return "\n".join(lines)
     return "\n".join(
         [
-            f"### [{r.score}] {j.company} — {j.title}",
+            f"### [{r.score}] {j.company} — {title}",
             f"- **Link:** {j.url} | **Location:** {r.location_remote} | **Comp:** {r.comp_range}{on_call_badge}",
             f"- **Summary:** {r.fit_summary}",
             f"- **Key Gaps:** {gaps_inline}",
@@ -74,6 +131,8 @@ def render_digest_markdown(
     errors: list[str],
     provider: str,
     model: str,
+    previously_scored_updates: list[PreviouslyScoredUpdate] | None = None,
+    grouped_count: int = 0,
 ) -> str:
     ordered = sorted(scored_jobs, key=lambda x: x.result.score, reverse=True)
     strong = [x for x in ordered if x.result.score >= scoring_cfg.strong_threshold]
@@ -117,9 +176,31 @@ def render_digest_markdown(
         parts.append("|---:|---|---|---|---|")
         for item in skipped:
             j, r = item.job, item.result
+            title = item.display_title or j.title
+            openings_note = f" ({len(item.openings)} openings)" if len(item.openings) > 1 else ""
             reason = r.fit_summary.replace("|", "/").replace("\n", " ")
-            parts.append(f"| {r.score} | {j.company} | [{j.title}]({j.url}) | {r.location_remote} | {reason} |")
+            parts.append(
+                f"| {r.score} | {j.company} | [{title}]({j.url}){openings_note} | {r.location_remote} | {reason} |"
+            )
         parts.append("")
+
+    if previously_scored_updates:
+        parts.append("## New Openings for Previously Scored Roles")
+        parts.append("")
+        ordered_updates = sorted(
+            previously_scored_updates, key=lambda u: u.previous_score, reverse=True
+        )
+        for upd in ordered_updates:
+            parts.append(
+                f"### [{upd.previous_score}] {upd.company} — {upd.display_title} "
+                f"(+{len(upd.new_openings)} new opening{'s' if len(upd.new_openings) != 1 else ''})"
+            )
+            parts.append(
+                f"- **Previously evaluated:** {upd.previous_digest_date} ({upd.previous_tier}) · "
+                f"[Original posting]({upd.previous_url})"
+            )
+            parts.extend(_render_openings_lines(upd.new_openings, upd.display_title))
+            parts.append("")
 
     parts.extend(
         [
@@ -132,6 +213,8 @@ def render_digest_markdown(
             f"- **Scored by LLM:** {len(scored_jobs)}",
         ]
     )
+    if grouped_count > 0:
+        parts.append(f"- **Sibling openings grouped into clusters:** {grouped_count}")
     if errors:
         parts.append("")
         parts.append("### Fetch / Scoring Warnings")
